@@ -1,0 +1,34 @@
+[project]
+name = "llm-based-earnings-surprise-ntam"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Austinai123", email = "wsq@live.ca" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "doit>=0.37.0",
+    "exchange-calendars>=4.13.2",
+    "jinja2>=3.1.6",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "ollama>=0.6.3",
+    "pandas>=2.2,<2.3",
+    "pyarrow>=26.0.0",
+    "pyyaml>=6.0.3",
+    "statsmodels>=0.15.0",
+    "wrds>=3.5",
+]
+
+[project.scripts]
+llm-based-earnings-surprise-ntam = "llm_based_earnings_surprise_ntam:main"
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+]
