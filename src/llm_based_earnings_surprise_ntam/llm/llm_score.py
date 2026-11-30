@@ -12,7 +12,7 @@ Through OpenRouter (paid; see LLM_README.md section 9):
 --with-numbers adds the release's EPS, consensus and surprise (I/B/E/S) above the text.
 --summary-model picks whose summaries to score (default: the scoring model's own, the paper's Table 3).
 """
-import argparse, json, time
+import argparse, json, re, time
 
 import pandas as pd
 
@@ -60,7 +60,10 @@ def score(text, numbers="", retries=3):
         try:
             raw, u = chat(messages, max_tokens=MAX_TOKENS, json_mode=True)
             add_usage(usage, u)
-            out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+            js = raw[raw.find("{"): raw.rfind("}") + 1]
+            # a stray backslash (e.g. \$ or \%) is not valid JSON: double it, keep real escapes
+            js = re.sub(r'\\(["\\/bfnrtu]?)', lambda m: m.group(0) if m.group(1) else r'\\', js)
+            out = json.loads(js)
             out["prediction"] = min(max(float(out["prediction"]), 0.0), 1.0)
             return out, usage
         except Exception as e:

@@ -632,44 +632,123 @@ Writes `llm_industry_r2.csv`, one row per run and group, with the interval. Same
 
 ### 7.7 Announcement-window validation 
 
-*"Validate the measurement on the EAD window first. Does LLM + CE explain more of the t−1…t+1 CAR than CE alone? Incremental adj. R² on the announcement return."* Sections 6, 7.5 and the factor backtest ask whether the score can be traded after day 0; this asks whether it measures the news at all, on the days the news comes out. It is also the **first result on all four quarters of 2025** (Sean's Qwen run); everything above is Q4 2025 only. (Currently CE is just our SUE built from (actual-conensus)/price)
+*"Validate the measurement on the EAD window first. Does LLM + CE explain more of the t−1…t+1 CAR than CE alone? Incremental adj. R² on the announcement return."* Sections 6, 7.5 and the factor backtest ask whether the score can be traded after day 0; this asks whether it measures the news at all, on the days the news comes out. It is also the **first result on all four quarters of 2025** (Sean's Qwen run); everything above is Q4 2025 only.
+
+**CE is the pipeline's `sue`.** NTAM's CE is the consensus error of Chiang, Dai, Fan, Hong and Tu (2019): actual EPS minus the analyst consensus, which is how step 4 builds `sue` (actual minus the I/B/E/S mean forecast, over the price before the release). So the tables below already answer NTAM's "LLM + CE vs. CE". NTAM's other surprise, **SUE**, is the time-series measure of Bernard and Thomas (1990): EPS minus EPS four quarters earlier, over the standard deviation of that change in the prior 8 quarters. It is built as `sue_ts` by `scripts/build_sue_ts.py` and enters as a second baseline (proposal #1).
 
 | Decision | What we do |
 |---|---|
-| Events | The pipeline's estimation sample (`in_sample`, step 6) for 2025, with an LLM score and both returns: **10,298** for Qwen (2,491 / 2,631 / 2,593 / 2,583 by quarter) |
+| Events | The pipeline's estimation sample (`in_sample`, step 6) for 2025, with an LLM score and both returns: **10,298** for Qwen (2,491 / 2,631 / 2,593 / 2,583 by quarter), **10,303** for Gemini (2,492 / 2,632 / 2,593 / 2,586) |
 | Returns | **day 0:** `r_abn` (step 5). **t−1…t+1:** the stock's CRSP daily return minus VTI's, summed over the trading day before, the event date and the day after (`crsp.dsf_v2`, as in step 5). Same events in both windows |
-| Baseline | **The surprise (`sue`) for now.** CE is not in the pipeline yet and its definition is to be confirmed with NTAM; the script takes the baseline as a list, so it can be added without changing anything else |
+| Baseline | **CE (`sue`).** The script takes the baseline as a list, so time-series SUE is added with `--baseline sue sue_ts` without changing anything else |
 | Regressions | Inside each quarter, the return, the baseline and the LLM score are turned into percentile ranks (as in step 6). R² base: return on the baseline; R² both: return on the baseline and the LLM score; ΔR² = R² both − R² base. Pooled: the four quarters stacked, ranks still within quarter |
 | Interval | Paired 99% bootstrap of ΔR², 1,000 resamples of events with replacement inside each quarter |
 | Adjusted R² | Reported next to ΔR²; with about 2,500 events a quarter and one added regressor it differs from ΔR² by at most 0.001 |
 
-**Qwen, own summaries** (baseline: surprise):
+**Qwen, own summaries** (baseline: CE):
 
 | Window | | 2025 Q1 | 2025 Q2 | 2025 Q3 | 2025 Q4 | Pooled |
 |---|---|---|---|---|---|---|
-| Day 0 | R² surprise | 0.055 | 0.106 | 0.082 | 0.048 | 0.071 |
-| | R² surprise + LLM | 0.081 | 0.154 | 0.132 | 0.102 | 0.115 |
+| Day 0 | R² CE | 0.055 | 0.106 | 0.082 | 0.048 | 0.071 |
+| | R² CE + LLM | 0.081 | 0.154 | 0.132 | 0.102 | 0.115 |
 | | **ΔR² [99% CI]** | 0.026 [0.012, 0.044] | 0.048 [0.029, 0.068] | 0.050 [0.030, 0.074] | 0.054 [0.034, 0.077] | **0.044** [0.035, 0.056] |
-| t−1…t+1 | R² surprise | 0.043 | 0.115 | 0.070 | 0.045 | 0.066 |
-| | R² surprise + LLM | 0.070 | 0.166 | 0.130 | 0.105 | 0.115 |
+| t−1…t+1 | R² CE | 0.043 | 0.115 | 0.070 | 0.045 | 0.066 |
+| | R² CE + LLM | 0.070 | 0.166 | 0.130 | 0.105 | 0.115 |
 | | **ΔR² [99% CI]** | 0.027 [0.012, 0.044] | 0.050 [0.031, 0.074] | 0.060 [0.039, 0.084] | 0.060 [0.039, 0.085] | **0.049** [0.039, 0.059] |
 
-**Gemini 2.5 Flash-Lite, Q4 2025 only** (its Q1–Q3 run is in progress): ΔR² 0.063 [0.039, 0.090] on day 0 and 0.067 [0.045, 0.092] over t−1…t+1 on its own summaries; 0.062 and 0.064 scoring Qwen's summaries.
+**Gemini 2.5 Flash-Lite, own summaries** (baseline: CE):
 
-- **The measurement holds in every quarter.** The LLM adds to the surprise in all four quarters and both windows, and every 99% interval is above 0. Pooled, it adds 0.044 on day 0 and 0.049 over t−1…t+1.
+| Window | | 2025 Q1 | 2025 Q2 | 2025 Q3 | 2025 Q4 | Pooled |
+|---|---|---|---|---|---|---|
+| Day 0 | R² CE | 0.054 | 0.106 | 0.082 | 0.047 | 0.071 |
+| | R² CE + LLM | 0.100 | 0.156 | 0.155 | 0.110 | 0.129 |
+| | **ΔR² [99% CI]** | 0.046 [0.027, 0.069] | 0.050 [0.031, 0.071] | 0.072 [0.050, 0.100] | 0.063 [0.042, 0.085] | **0.058** [0.046, 0.069] |
+| t−1…t+1 | R² CE | 0.043 | 0.116 | 0.070 | 0.045 | 0.066 |
+| | R² CE + LLM | 0.089 | 0.167 | 0.156 | 0.111 | 0.128 |
+| | **ΔR² [99% CI]** | 0.046 [0.028, 0.070] | 0.051 [0.034, 0.075] | 0.085 [0.059, 0.113] | 0.066 [0.042, 0.093] | **0.062** [0.050, 0.075] |
+
+Gemini scoring Qwen's summaries (Q4 only, 2,583 events): ΔR² 0.062 [0.039, 0.090] on day 0 and 0.064 [0.042, 0.092] over t−1…t+1.
+
+**Baseline CE + SUE** (`--baseline sue sue_ts`): the events with time-series SUE, **10,084** for Gemini and 10,080 for Qwen (2,440 to 2,564 a quarter). ΔR² [99% CI]:
+
+| Model | Window | 2025 Q1 | 2025 Q2 | 2025 Q3 | 2025 Q4 | Pooled |
+|---|---|---|---|---|---|---|
+| Gemini | R² CE + SUE, day 0 | 0.060 | 0.111 | 0.087 | 0.054 | 0.076 |
+| | **ΔR², day 0** | 0.041 [0.024, 0.067] | 0.046 [0.028, 0.068] | 0.069 [0.046, 0.097] | 0.060 [0.040, 0.087] | **0.054** [0.044, 0.066] |
+| | **ΔR², t−1…t+1** | 0.042 [0.026, 0.066] | 0.050 [0.031, 0.073] | 0.080 [0.055, 0.109] | 0.064 [0.041, 0.089] | **0.058** [0.048, 0.070] |
+| Qwen | R² CE + SUE, day 0 | 0.060 | 0.111 | 0.086 | 0.054 | 0.076 |
+| | **ΔR², day 0** | 0.021 [0.009, 0.036] | 0.043 [0.026, 0.064] | 0.047 [0.028, 0.069] | 0.050 [0.032, 0.075] | **0.040** [0.030, 0.050] |
+| | **ΔR², t−1…t+1** | 0.021 [0.009, 0.037] | 0.047 [0.030, 0.071] | 0.054 [0.035, 0.079] | 0.057 [0.037, 0.080] | **0.044** [0.033, 0.054] |
+
+Gemini scoring Qwen's summaries (Q4, 2,537 events): 0.059 [0.038, 0.082] on day 0 and 0.062 [0.040, 0.087] over t−1…t+1.
+
+- **The LLM still adds with both surprises in.** Adding SUE to CE raises the baseline R² by about 0.005 (0.071 to 0.076 on day 0, pooled) and lowers the LLM's ΔR² by about the same: Gemini 0.058 to 0.054, Qwen 0.044 to 0.040 on day 0; 0.062 to 0.058 and 0.049 to 0.044 over t−1…t+1. Every interval, in every quarter and window, is still above 0. Part of the small drop is the sample: the 2% of calls without SUE are left out.
+
+- **The measurement holds in every quarter, for both models.** The LLM adds to CE in all four quarters and both windows, and every 99% interval is above 0. Pooled, Qwen adds 0.044 on day 0 and 0.049 over t−1…t+1; Gemini adds 0.058 and 0.062.
+- **Gemini is ahead of Qwen in every quarter and window,** by 0.002 to 0.025. The pooled gap (0.014 on day 0, 0.013 over t−1…t+1) is about the width of half an interval, so it is suggestive rather than settled. Most of it is Q1 (0.046 against 0.026) and Q3 (0.072 against 0.050).
 - **The three-day window gives the same answer as day 0,** slightly larger (by 0.001 to 0.010 per quarter). So the day-0 result is not an artifact of event-date timing: widening the window to catch releases dated a day early or late does not lose the effect.
-- **Q1 is weaker:** ΔR² 0.026 to 0.027, about half of Q2 to Q4, with an interval that still excludes 0. Q4, the quarter all earlier sections use, is the strongest, so the Q4-only numbers above are on the high side of the year.
+- **Q1 is weaker for Qwen:** ΔR² 0.026 to 0.027, about half of Q2 to Q4, with an interval that still excludes 0. Gemini's Q1 (0.046) is close to its other quarters, so the Q1 dip is mostly Qwen's. For Qwen, Q4, the quarter all earlier sections use, is the strongest; for Gemini it is Q3.
 - **Check against earlier sections:** Qwen's Q4 day-0 ΔR² is 0.054, against 0.055 in [`llm_results.ipynb`](src/llm_based_earnings_surprise_ntam/further_study/llm_results.ipynb) (raw score instead of its rank) and 0.053 in section 7.6 (Compustat-panel sample). Gemini's 0.063 compares with 0.061 there.
 
 ```bash
-uv run python scripts/llm_ead_r2.py out                                   # baseline: sue
-uv run python scripts/llm_ead_r2.py out --baseline sue ce --extra ce.parquet   # once CE exists
+uv run python scripts/llm_ead_r2.py out                                   # baseline: CE (sue)
+uv run python scripts/build_sue_ts.py                                     # time-series SUE (WRDS, once)
+uv run python scripts/llm_ead_r2.py out --baseline sue sue_ts \
+    --extra data/processed/sue_ts_20250101_20251231_us.parquet            # baseline: CE + SUE
 ```
 
-Reads the final dataset and the LLM files for the period in `config.yaml` (set to 2025-01-01 to 2025-12-31 for the table above): `llm_merged_<period>.parquet` for Sean's Qwen run and every run in `llm_scores.parquet` with at least 500 calls. Pulls CRSP daily returns once and caches them in `data/interim/crsp_daily_<period>.parquet`. Writes `out/llm_ead_r2_results.csv`, one row per run, window and quarter (plus pooled), with the interval. Quarters where a run has fewer than 1,000 events (a run still in progress) are left out (`--min-quarter`).
+Reads the final dataset and the LLM files for the period in `config.yaml` (set to 2025-01-01 to 2025-12-31 for the table above): `llm_merged_<period>.parquet` for Sean's Qwen run and every run in `llm_scores.parquet` with at least 500 calls. Pulls CRSP daily returns once and caches them in `data/interim/crsp_daily_<period>.parquet`. Writes `out/llm_ead_r2_results.csv` (baseline CE; another baseline writes `out/llm_ead_r2_results_<baseline>.csv`, e.g. `_sue_sue_ts`), one row per run, window and quarter (plus pooled), with the interval. Quarters where a run has fewer than 1,000 events (a run still in progress) are left out (`--min-quarter`).
 
 **Limits:**
-- **No CE yet,** so this answers "LLM + surprise vs. surprise", not NTAM's "LLM + CE vs. CE". Once CE is defined, add it as a column and pass `--baseline ce`, then `--baseline sue ce`.
-- **Gemini covers Q4 only** until its 2025 run finishes; rerun the script then.
+- **The CE + SUE baseline drops the 2.1% of calls without time-series SUE** (fewer than 6 of the 8 prior seasonal EPS changes in Compustat, or no match), so its sample is not exactly the CE-only sample.
 - **Qwen's sample is Sean's run joined to this pipeline build:** 7 in-sample calls have no Qwen score and 6 Qwen calls are not in this build's sample (the joint-call company assignment of step 1 picks differently between pulls).
 - **CRSP daily ends 2025-12-31,** so an event on that date would have no t+1. No event in the sample is dated that late (the last is 2025-12-24).
+
+### 7.8 Narrative surprise and Fama-MacBeth at 1, 3 and 6 months (NTAM proposal #1)
+
+*Does the LLM score, or the part of it the earnings numbers don't explain, predict returns after the announcement, once CE, SUE and the announcement return are controlled for?* Section 7.7 asks whether the score measures the news on the announcement days; this asks whether anything is left to earn afterwards. All four quarters of 2025.
+
+**Three inputs, built for this test:**
+
+| Input | What | Script |
+|---|---|---|
+| SUE (`sue_ts`) | Bernard and Thomas (1990): (EPS − EPS four quarters earlier) / standard deviation of that change over the prior 8 quarters. Compustat `fundq` basic EPS before extraordinary items, split-adjusted; at least 6 of the 8 prior changes required; only past quarters in the denominator. Matched to calls by gvkey and fiscal period end (within 15 days). **97.9%** of the 10,305 in-sample calls (97.4% to 98.2% by quarter); rank correlation **0.25** with CE; median 0.12, 1st/99th percentiles −6.5 / 4.5 | `build_sue_ts.py` |
+| Narrative surprise | Inside each quarter, rank(LLM) regressed on rank(CE), rank(SUE) and rank(CAR t−1…t+1); the residual. A separate fit per quarter, so no later quarter enters. The three explain **15%** of the LLM score's rank variance (Gemini 14.6%, Qwen 14.8%; 10% in Q1 to 18% in Q3); SUE and the CAR correlate more with the score (0.22 to 0.34) than CE does (0.15 to 0.21) | `narrative_surprise.py` |
+| Price panel | Section 7.2's Compustat panel rebuilt from scratch for **2024-11-01 to 2026-04-30** (373 trading days, 6.28M rows, 21,371 securities), with section 7.2's rules and code, because Hazel's panel starts 2025-09-02. Checks: truncation test 0 mismatches in 350,993 rows (leaky control caught); own cap-weighted market vs VTI correlation **0.998**; day-0 returns of the calls vs CRSP correlation **0.999**, 99.9% within 10 bp | `build_price_panel.py` |
+
+**Regressions:** Xiao's `fama_macbeth()` from `scripts/factor_backtest.py`, unchanged. On each trading day, the daily returns of stocks that are *a*…*b* trading days after their call are regressed on standardized within-day ranks of the regressors plus log market cap; the slopes are averaged over days, with Newey-West t (5 lags). Entry is day 1, so the day-0 reaction is never earned. Events: in-sample calls with a transcript by the day-0 close, US common stocks on NYSE, AMEX or Nasdaq, with every regressor: **8,940** for Gemini, 8,937 for Qwen. The panel ends 2026-04-30, so 7,147 of them reach day 126.
+
+**Gemini 2.5 Flash-Lite, own summaries.** Slope in bp per day per 1 SD of the rank (Newey-West t):
+
+| Model | Slope on | 1M (days 1–21) | 3M (1–63) | 6M (1–126) | Months 2–3 (22–63) | Months 4–6 (64–126) |
+|---|---|---|---|---|---|---|
+| LLM | LLM | +1.05 (+0.52) | +1.50 (+1.02) | +0.53 (+0.42) | +1.12 (+0.75) | +0.19 (+0.15) |
+| LLM + CE + SUE + CAR | LLM | +0.11 (+0.05) | +0.59 (+0.42) | +0.06 (+0.05) | +0.89 (+0.63) | −0.02 (−0.01) |
+| Narrative | narrative | −0.12 (−0.06) | +0.57 (+0.41) | −0.07 (−0.06) | +0.87 (+0.64) | −0.22 (−0.20) |
+| Narrative + CE + SUE + CAR | narrative | −0.02 (−0.01) | +0.42 (+0.32) | −0.09 (−0.08) | +0.74 (+0.56) | −0.24 (−0.21) |
+| | CE | −0.10 (−0.07) | −1.78 (−1.57) | −0.62 (−0.88) | −1.89 (−1.46) | −0.05 (−0.05) |
+| | SUE | −0.76 (−0.51) | +1.40 (+1.14) | +0.22 (+0.26) | +1.23 (+0.95) | +0.25 (+0.29) |
+| | CAR t−1…t+1 | +4.73 (+2.56) | **+3.27 (+3.01)** | +1.95 (+2.53) | +0.84 (+0.76) | +0.62 (+0.81) |
+
+**Qwen, own summaries:** LLM alone +0.86 (+0.52) at 3M; with the controls, the LLM's slope is between −0.95 and −0.03 and the narrative's between −0.98 and −0.05 at every horizon, all |t| < 0.6. The controls' slopes are within 0.3 bp of Gemini's.
+
+- **Nothing in the LLM score predicts returns after day 1, at any horizon.** For both models, the raw score and the narrative surprise have |t| ≤ 1.1 in every window, alone or with the controls, and the slopes are close to zero (at most 1.5 bp a day). The score's information is in the announcement-day price (section 7.7), not after it.
+- **The announcement return is the one variable that drifts:** stocks with a higher CAR t−1…t+1 keep outperforming, +4.7 bp a day over month 1 (t 2.6) and +3.3 over months 1–3 (t 3.0, the only |t| ≥ 3). The drift is in month 1; months 2–3 and 4–6 are insignificant. CE and SUE add nothing once the CAR is in (|t| ≤ 1.7).
+- **This matches the Q4 factor backtest** (`docs/factor_backtest`, section 8), where the LLM's slope was small and insignificant once SUE (= CE) was in, now on four quarters and with SUE and the CAR as well.
+- Gemini scoring Qwen's summaries covers Q4 only (2,234 calls, 60 to 134 daily cross-sections) and is in the CSV, not here: too few days for these windows.
+
+```bash
+uv run python scripts/build_sue_ts.py                                          # SUE (WRDS, once)
+uv run python scripts/narrative_surprise.py                                    # narrative surprise
+uv run python scripts/build_price_panel.py pull data/raw/comp_secd_2025        # WRDS, once
+uv run python scripts/build_price_panel.py build data/raw/comp_secd_2025 data/processed_panel_2025
+uv run python scripts/llm_fama_macbeth.py data/processed_panel_2025 out
+```
+
+Writes `data/processed/sue_ts_<period>.parquet`, `data/processed/narrative_surprise_<period>.parquet` (one row per call and scoring run), the panel folder (licensed, under the ignored `data/`), and `out/llm_fama_macbeth.csv` (every run, window, model and regressor).
+
+**Limits:**
+- **One year, 248 to 322 daily cross-sections per window,** most of them in the four reporting seasons. Insignificant here is not the same as zero, but the point estimates are also small.
+- **Daily cross-sections mix stocks at different points of their window,** as in the factor backtest; the per-event view (CAR paths by fifth of the score) is in the factor backtest's section 3, for Q4.
+- **Compustat `fundq` is as currently reported,** so a restated EPS can differ slightly from what investors saw at the time.
+- **The panel's `events_baseline`** holds this pipeline's matched calls, not every I/B/E/S announcement as in Hazel's file; this test only uses the calls.
