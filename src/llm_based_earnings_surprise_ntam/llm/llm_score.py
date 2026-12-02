@@ -18,7 +18,7 @@ import pandas as pd
 
 from .llm_common import (MERGED, SUMMARIES, SCORES, RUN, add_llm_args, configure, chat, add_usage,
                          over_budget, spent_note, run_parallel, chunk_size, anonymize, earnings_numbers,
-                         select_events, load_done, save_append)
+                         select_events, filter_dates, load_done, save_append)
 
 SOURCES = ["full_text", "presentation_text", "qa_text", "summary"]
 
@@ -101,7 +101,7 @@ def main():
     variant = "numbers" if args.with_numbers else "plain"
     summary_model = (args.summary_model or model) if args.source == "summary" else None
 
-    df = select_events(pd.read_parquet(MERGED), args.n)
+    df = filter_dates(select_events(pd.read_parquet(MERGED), args.n), args)
     if args.source == "summary":
         if not SUMMARIES.exists():
             raise SystemExit("No summaries yet: run llm_summarize first (or llm_summarize --import-merged)")

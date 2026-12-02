@@ -16,7 +16,7 @@ import pandas as pd
 
 from .llm_common import (MERGED, SUMMARIES, LLM_MERGED, RUN, add_llm_args, configure, chat, add_usage,
                          over_budget, spent_note, run_parallel, chunk_size, anonymize,
-                         select_events, load_done, save_append)
+                         select_events, filter_dates, load_done, save_append)
 
 COMPRESSION = 28
 MIN_WORDS = 150
@@ -132,7 +132,7 @@ def main():
     configure(args)
     model = RUN["model"]
 
-    df = select_events(pd.read_parquet(MERGED), args.n)
+    df = filter_dates(select_events(pd.read_parquet(MERGED), args.n), args)
     done = load_done(SUMMARIES)
     if not done.empty:
         df = df[~df["transcriptid"].isin(done.loc[done["model"] == model, "transcriptid"])]

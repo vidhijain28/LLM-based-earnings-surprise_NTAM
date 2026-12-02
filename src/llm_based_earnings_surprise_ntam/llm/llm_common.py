@@ -14,8 +14,9 @@ import pandas as pd
 from ..pipeline.config import ROOT, load_config, paths
 from .rp_anonymizer import anonymize as rp_anonymize
 
-# same period and universe as the pipeline (config.yaml), whatever folder you run from
-_CFG = load_config()
+# same period and universe as the pipeline (config.yaml), whatever folder you run from;
+# $LLM_START / $LLM_END pick another period's dataset (e.g. 2024-01-01 / 2024-12-31, built with uv run doit start=... end=...)
+_CFG = load_config(start=os.environ.get("LLM_START") or None, end=os.environ.get("LLM_END") or None)
 _P = paths(_CFG)
 MERGED = Path(_P["final"])
 SUMMARIES = MERGED.parent / "llm_summaries.parquet"
@@ -44,6 +45,9 @@ def add_llm_args(ap):
     ap.add_argument("--workers", type=int, help="parallel requests (default 1 for ollama, 8 for openrouter)")
     ap.add_argument("--reasoning-effort", choices=["minimal", "low", "medium", "high"],
                     help="OpenRouter reasoning models only (e.g. GPT-5 nano): keep it low, thinking tokens are billed")
+    ap.add_argument("--date-from", help="only calls on or after this date (YYYY-MM-DD)")
+    ap.add_argument("--date-to", help="only calls on or before this date (YYYY-MM-DD)")
+    ap.add_argument("--newest-first", action="store_true", help="process the latest calls first")
 
 
 def configure(args):
@@ -203,6 +207,18 @@ def select_events(df, n=None, seed=0):
     if n:
         early = df[df["event_date"] <= df["event_date"].median()]
         df = early.sample(n=min(n, len(early)), random_state=seed)
+    return df
+
+
+def filter_dates(df, args):
+    """Apply --date-from / --date-to / --newest-first."""
+    d = pd.to_datetime(df["event_date"])
+    if args.date_from:
+        df, d = df[d >= pd.Timestamp(args.date_from)], d[d >= pd.Timestamp(args.date_from)]
+    if args.date_to:
+        df = df[d <= pd.Timestamp(args.date_to)]
+    if args.newest_first:
+        df = df.sort_values("event_date", ascending=False, kind="stable")
     return df
 
 
