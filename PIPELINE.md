@@ -752,3 +752,62 @@ Writes `data/processed/sue_ts_<period>.parquet`, `data/processed/narrative_surpr
 - **Daily cross-sections mix stocks at different points of their window,** as in the factor backtest; the per-event view (CAR paths by fifth of the score) is in the factor backtest's section 3, for Q4.
 - **Compustat `fundq` is as currently reported,** so a restated EPS can differ slightly from what investors saw at the time.
 - **The panel's `events_baseline`** holds this pipeline's matched calls, not every I/B/E/S announcement as in Hazel's file; this test only uses the calls.
+
+## 8. Look-ahead checks
+
+### 8.0 Gemini before vs. after its training cutoff
+
+*Does Gemini 2.5 Flash-Lite look better on calls from its training period?* Gemini's training data runs to **2025-01-31** (OpenRouter's `knowledge_cutoff` for `google/gemini-2.5-flash-lite`). For calls in 2023-2024 it may have read how the stock moved afterwards, even with the anonymized text (section 5 of `LLM_README.md`). If it remembers, its score should line up with returns better before the cutoff than after, and most of all with returns the call could not have predicted: days +21 to +60. Gemini only, on its own summaries (plain prompt). The requests had no web search: no `:online` model, `web` plugin or tools (see `llm_common.chat`).
+
+| Decision | What we do |
+|---|---|
+| Events | The estimation sample (`in_sample`) of the 2023, 2024 and 2025 datasets, scored by Gemini: **24,806** calls. **Before:** 2023 Q3 – 2024 Q4, **14,503** (Q3 2023 is the latest 1,372 calls of the quarter, where the backfill budget ran out). **After:** 2025-02-01 – 2025-12-31, **9,853**. The **450** January 2025 calls sit on the cutoff and are left out of both pooled periods (kept in the per-quarter charts; with them, the after-cutoff R² and correlations move by at most 0.002 and the long-short spreads by at most 0.17 points) |
+| Returns | Against VTI. **Day 0:** `r_abn` (step 5). **Days −1…+1, +1…+20, +21…+60:** CRSP daily (`crsp.dsf_v2`) minus VTI, summed over trading days; missing if any day is missing. CRSP ends 2025-12-31, so the late-2025 calls drop out of the later windows: days +21…+60 have 14,480 events before and 7,255 after (no Q4 2025) |
+| Measures | Percentile ranks inside each calendar quarter, as in step 6 and section 7.7. **Added R²:** R²(return ~ CE + LLM) − R²(return ~ CE). **Rank correlation (IC)** of the score with the return. **Partial IC:** the same after the score's rank is residualized on the CE and days −1…+1 ranks (the part of the score the numbers and the announcement reaction don't explain). **Long-short:** mean return of the top fifth of the score minus the bottom fifth (fifths inside each quarter, returns winsorized at 1/99%), in % |
+| Interval | 95% bootstrap, 500 resamples of **reporting weeks** inside each quarter (calls of one week share market moves, so resampling single calls would make the intervals too narrow), and the same for the after-minus-before gap |
+| Benchmark | CE's own R², in the same chart: if the market rewards news differently in one year, CE moves too |
+
+![Day-0 added R² by quarter](docs/cutoff/cutoff_by_quarter.png)
+
+![Before vs. after, pooled](docs/cutoff/cutoff_before_after.png)
+
+![After-announcement correlation by quarter](docs/cutoff/cutoff_drift_by_quarter.png)
+
+![Score distribution](docs/cutoff/cutoff_scores.png)
+
+**Pooled, before → after, and the gap [95% interval]:**
+
+| Measure | Window | Before | After | After − before |
+|---|---|---|---|---|
+| Added R² over CE | Day 0 | 0.064 | 0.058 | −0.006 [−0.019, +0.008] |
+| | Days −1…+1 | 0.071 | 0.063 | −0.008 [−0.024, +0.007] |
+| R² of CE alone | Day 0 | 0.086 | 0.070 | −0.016 [−0.036, +0.001] |
+| Rank correlation | Day 0 | 0.309 | 0.286 | −0.023 [−0.055, +0.006] |
+| | Days +1…+20 | 0.068 | 0.027 | **−0.041 [−0.088, −0.003]** |
+| | Days +21…+60 | 0.063 | 0.039 | −0.024 [−0.071, +0.017] |
+| Partial rank correlation | Days +1…+20 | 0.022 | −0.011 | −0.033 [−0.078, +0.004] |
+| | Days +21…+60 | 0.046 | 0.043 | −0.003 [−0.046, +0.039] |
+| Top − bottom fifth (%) | Day 0 | 9.04 | 9.75 | +0.71 [−0.65, +1.81] |
+| | Days +1…+20 | 1.96 | 1.15 | −0.81 [−2.24, +0.41] |
+| | Days +21…+60 | 2.43 | 1.07 | −1.36 [−3.13, +0.47] |
+
+- **On the announcement, Gemini is as good after its cutoff as before.** Its added R² over CE is 0.064 before and 0.058 after (gap −0.006, interval across 0), and the long-short spread on day 0 is slightly *larger* after (9.75% vs 9.04%). By quarter, the after-cutoff values (0.046 to 0.072) overlap the before-cutoff range (0.052 to 0.090); only 2025 Q1, the quarter with the cutoff in it, is below it. CE's own R² falls by more (0.086 to 0.070), so the small dip is the market, not the model. The 2025 results of sections 7.7 and 7.8 are not flattered by look-ahead.
+- **No sign of memorized outcomes in days +21…+60,** the window the call can't explain. With CE and the announcement reaction taken out, the score's correlation with days +21…+60 is the same before and after (0.046 vs 0.043, gap −0.003). A model recalling later returns would show it before the cutoff only.
+- **The one gap is days +1…+20:** correlation 0.068 before and 0.027 after, the only interval that excludes 0, and only just (upper end −0.003). By quarter it is noisy on both sides (2023 Q4 −0.04, 2025 Q2 +0.08), and once CE and the announcement reaction are removed the gap is no longer significant (−0.033 [−0.078, +0.004]). It fits a weaker post-announcement drift in 2025 as well as memory; with four after-cutoff quarters it can't be told apart. Worth re-checking once 2026 calls are scored.
+- **Scores are calibrated alike.** The mean prediction is 0.55 before and 0.58 after, with 63% vs 67% of calls above 0.5. Gemini answers on a 0.05 grid and uses the same dozen values in both periods. It isn't more confident, or more extreme, on calls it may have seen.
+- **A difference from section 7.8:** here the score's residual has a positive correlation with days +21…+60 in both periods (0.04 to 0.05), while 7.8's Fama-MacBeth slopes are insignificant. They measure different things: this is an equal-weighted rank correlation in event time, while 7.8 uses daily calendar-time cross-sections with log market cap and the day 1-21 window. Small stocks and the clustering of reporting weeks can drive the event-time number. Since it's present after the cutoff too, it isn't look-ahead either way.
+
+```bash
+uv run doit start=2024-01-01 end=2024-12-31                 # yearly datasets (WRDS)
+uv run doit start=2023-01-01 end=2023-12-31
+uv run python scripts/llm_backfill.py                       # Gemini summaries + scores, newest first, within budget
+uv run python scripts/llm_cutoff_compare.py out             # CRSP daily once per year, then the charts
+```
+
+Writes `out/llm_cutoff_compare.csv` (every measure, window and period, plus each quarter, with intervals; the `after_incl_jan` rows keep January 2025) and `docs/cutoff/cutoff_*.png`. CRSP daily is cached in `data/interim/crsp_daily_cutoff_<year>.parquet`.
+
+**Limits:**
+- **Market conditions differ between the periods,** so not every difference is look-ahead. The test reads the LLM's edge *relative to CE* in each period, and the per-quarter spread of the before-cutoff values, as the yardstick.
+- **Anonymization stays on in both periods,** so this tests what gets through it. It doesn't show what Gemini would do with company names and dates in the text.
+- **Four after-cutoff quarters, and three for days +21…+60.** The intervals on the after-announcement windows are wide; a gap of about 0.04 in correlation is the smallest this sample can detect.
+- **Q3 2023 is only partly scored** (its latest calls), so its per-quarter bar is not a full quarter.

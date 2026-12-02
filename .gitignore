@@ -18,3 +18,4 @@ llm_scores.csv
 qwen-score-*.out
 out/llm_ead_r2_results.csv
 out/llm_fama_macbeth.csv
+out/llm_cutoff_compare.csv
