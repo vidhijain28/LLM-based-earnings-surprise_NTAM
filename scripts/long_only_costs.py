@@ -6,7 +6,10 @@ point-in-time breakpoints, capped value weights, 30-name rule and transcript-tim
     portfolio     the top fifth of the signal (long-only), held over event days 1-5 or 1-20, or for the month after
                   formation (monthly rebalance); the long-short (top minus bottom fifth) is reported alongside
     universes     all protocol stocks, or only stocks with a market cap of at least $2bn or $10bn the day before
-                  the event, sorted into fifths inside that universe
+                  the event, sorted into fifths inside that universe. Two cost screens, also applied before the
+                  fifths: average dollar volume of at least --screen-adv-musd, or an estimated one-way cost at
+                  --screen-aum (half the spread + impact for an equal share of the fund over --screen-names names)
+                  of at most --screen-cost-bp. A screen is how a manager avoids names the signal cannot pay for
     trading       the book is fully invested in the leg on the days it trades (at least --min-names names) and in
                   the benchmark otherwise. Every trade between two days is counted: buying entrants, selling exits,
                   and trimming the rest so the leg stays fully invested; switching into the benchmark is free
@@ -18,6 +21,8 @@ point-in-time breakpoints, capped value weights, 30-name rule and transcript-tim
                   the cost grows with the fund size; a 'fixed' model charges 5, 10 or 25 bp a side by size instead
     capacity      the fund size at which the net active return falls to zero: with costs S + sqrt(AUM) x I per day,
                   AUM* = ((gross - S) / I)^2
+    breakeven     the cost per side at which the net active return is zero: gross active return over the traded
+                  amount, which needs no cost model (columns breakeven_bp_side_vs_*)
     benchmarks    VTI; the capped value-weighted index of the same universe; and every announcer in the same
                   universe over the same window (no selection), which isolates what the sort adds
 
@@ -230,9 +235,15 @@ def main():
     ap.add_argument('--spreads', help="estimate_spreads.py output; without it only the 'fixed' model runs")
     ap.add_argument('--spread', default='cs', choices=['cs', 'ar'])
     ap.add_argument('--impact-k', type=float, default=1.0)
+    ap.add_argument('--spread-mult', type=float, default=1.0,
+                    help='stress: multiply the estimated spread (event-day spreads are wider than the pre-event ones)')
     ap.add_argument('--aum', type=float, nargs='+', default=[1e7, 1e8, 1e9, 1e10])
     ap.add_argument('--weights', nargs='+', default=['VWcap'], choices=['VWcap', 'VW', 'EW'])
     ap.add_argument('--min-names', type=int, default=30)
+    ap.add_argument('--screen-adv-musd', type=float, default=20.0)
+    ap.add_argument('--screen-cost-bp', type=float, default=15.0)
+    ap.add_argument('--screen-aum', type=float, default=1e7)
+    ap.add_argument('--screen-names', type=int, default=100)
     ap.add_argument('--borrow-bp', type=float, default=0.0, help='annual stock-borrow fee on the short leg, bp')
     args = ap.parse_args()
     fb.MIN_NAMES = args.min_names
@@ -247,14 +258,26 @@ def main():
     d_all = d_all.assign(mcap0=panel.M[d_all.i.to_numpy(), d_all.pos0.to_numpy()])
     filled = {}
     adv, vol, half = inputs(panel, args.data_dir, args.spreads, args.spread, filled)
+    if half is not None:
+        half = half * args.spread_mult
     models = (['estimated', 'fixed'] if half is not None else ['fixed'])
     print(f'{len(d_all):,} calls; models {models}; filled shares {filled}', flush=True)
     vti = panel.market
     borrow = args.borrow_bp / 1e4 / 252
 
+    i0, p0 = d_all.i.to_numpy(), d_all.pos0.to_numpy()
+    adv0 = adv[i0, p0]
+    screens = {f'ADV >= ${args.screen_adv_musd:g}M': adv0 >= args.screen_adv_musd * 1e6}
+    if half is not None:
+        cost0 = 1e4 * (half[i0, p0] + vol[i0, p0] * np.sqrt(args.screen_aum / args.screen_names / adv0))
+        screens[f'cost <= {args.screen_cost_bp:g} bp'] = cost0 <= args.screen_cost_bp
+    universes = {k: (v, None) for k, v in UNIVERSES.items()}
+    universes.update({k: (0.0, m) for k, m in screens.items()})
     rows, daily = [], {}
-    for uname, lo in UNIVERSES.items():
+    for uname, (lo, keep) in universes.items():
         d = d_all[d_all.mcap0 >= lo] if lo > 0 else d_all
+        if keep is not None:
+            d = d_all[keep]
         uni = universe_index(panel, lo)
         for label, sig in SIGNALS.items():
             need = ['llm_gemini', 'sue'] if sig in ('llm_resid', 'combo') else [sig]
@@ -288,8 +311,9 @@ def main():
                                 for k, v in summarize(act_n, panel).items():
                                     row[f'net_vs_{bname}_{k}'] = v
                                 row[f'gross_vs_{bname}_mean_bp'] = 1e4 * np.nanmean(act_g)
+                                live = L['live'] & np.isfinite(act_g)
+                                row[f'breakeven_bp_side_vs_{bname}'] = 1e4 * act_g[live].sum() / max(tl.sum(), 1e-12)
                                 if not fixed:   # capacity: fund size at which gross active = all trading costs
-                                    live = L['live'] & np.isfinite(act_g)
                                     G, Ssum, Isum = act_g[live].sum(), SL.sum(), args.impact_k * IL.sum()
                                     row[f'capacity_vs_{bname}_musd'] = (((G - Ssum) / Isum) ** 2 / 1e6
                                                                         if G > Ssum and Isum > 0 else 0.0)

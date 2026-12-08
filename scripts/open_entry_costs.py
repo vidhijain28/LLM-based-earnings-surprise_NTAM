@@ -9,7 +9,9 @@ round-trip cost of that call:
     fixed        2 x 25, 10 or 5 bp by market-cap band (< $2bn, $2-10bn, >= $10bn)
     estimated    2 x (half the bid-ask spread + daily volatility x sqrt(position / average dollar volume))
                  for a position of --positions dollars per name; spreads from estimate_spreads.py
-The result is the average net edge per call, with a t-statistic clustered by event date. It is equal-weighted and
+The result is the average net edge per call, with a t-statistic clustered by event date, and the extra slippage
+per side (bp) that would take the net to zero, a measure of how much an opening-auction fill can cost before the
+edge is gone. It is equal-weighted and
 per call, not a daily portfolio: session-1 trades come a few at a time outside earnings peaks, so a daily book
 (factor_backtest's 30-name rule) would be live on only a few dozen days of 2025.
 
@@ -124,6 +126,7 @@ def main():
                                          gross_pct=100 * (r[istop].mean() - r.mean()),
                                          cost_pct=100 * cost[istop].mean(),
                                          net_pct=100 * (r[istop].mean() - r.mean() - cost[istop].mean()),
+                                         breakeven_slippage_bp_side=1e4 * (r[istop].mean() - r.mean() - cost[istop].mean()) / 2,
                                          t_net=float(fit.tvalues[0])))
     res = pd.DataFrame(rows).drop_duplicates(['universe', 'signal', 'entry', 'model', 'position_usd'])
     res.to_csv(out / 'open_entry_costs.csv', index=False)
