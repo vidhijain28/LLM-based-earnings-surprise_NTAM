@@ -348,7 +348,7 @@ Large caps: US-incorporated, market cap ≥ $10bn the day before the event. Each
 - **One quarter:** 59 event dates, with 86% of events in four weeks. Overlapping windows make the 4- and 12-week t-statistics optimistic. More quarters and calendar-time portfolios fix both.
 - **12 weeks covers only early reporters** (up to Nov 3), which are bigger (median price $44 vs $15).
 - **Market-adjusted only:** no size or characteristic adjustment yet. [Section 7.4](#74-is-the-stage-gate-1-spread-an-industry-bet) redoes the test industry-neutral, using the mapping in [section 7.3](#73-fama-french-12-industries).
-- **Gross returns:** no commissions, spreads, borrow fees or market impact, and every trade fills at the day-0 close. Break-even is about **0.27% per trade** for all events (the 1.1% one-week spread over four trades: buy, sell, short, cover) and about **0.6%** for large caps. Costs and a realistic simulation are stage gate 2.
+- **Gross returns:** no commissions, spreads, borrow fees or market impact, and every trade fills at the day-0 close. Break-even is about **0.27% per trade** for all events (the 1.1% one-week spread over four trades: buy, sell, short, cover) and about **0.6%** for large caps. Costs and a realistic simulation are stage gate 2 ([section 9](#9-stage-gate-2-costs-and-capacity)).
 - **Compustat, not CRSP:** no dividend factor for about 40% of stocks (price return only). On day 0 the sources agree: on this pipeline's calls the rank R² is 4.8% with Compustat and 4.7% with CRSP (step 6).
 - **No value weights:** Compustat's market cap is wrong for some ADRs (LATAM comes out at about $27 trillion: the local share count times the ADR price), so size cuts use US-incorporated firms.
 - **Not a `doit` task yet:** it runs on Hazel's files. The next version runs on the CRSP returns of step 5.
@@ -811,3 +811,212 @@ Writes `out/llm_cutoff_compare.csv` (every measure, window and period, plus each
 - **Anonymization stays on in both periods,** so this tests what gets through it. It doesn't show what Gemini would do with company names and dates in the text.
 - **Four after-cutoff quarters, and three for days +21…+60.** The intervals on the after-announcement windows are wide; a gap of about 0.04 in correlation is the smallest this sample can detect.
 - **Q3 2023 is only partly scored** (its latest calls), so its per-quarter bar is not a full quarter.
+
+## 9. Stage gate 2: costs and capacity
+
+Sections 6 and 7 are gross of costs: every return above assumes a fill at the close and no spread. Stage gate 2 asks what is left of the long-only book after trading costs, and how much money it can take. This section runs the top fifth of each signal as a long-only portfolio on the engine of `scripts/factor_backtest.py`, charges a bid-ask spread and a market-impact cost on every trade, and finds the fund size at which the net return falls to zero. It uses the full-2025 sample of [`full_year_results.md`](docs/factor_backtest/full_year_results.md) and the Q4 2025 sample of the dashboard.
+
+**Result:** net of costs the long-only book earns about nothing over 2025. Held for days 1–5 and compared with every announcer, it is −6.7 bp a day for the surprise, +0.7 for Gemini and −7.2 for the combination across all stocks (|t| ≤ 1.1), and +1.1, −2.7 and −4.3 at $2bn and above. **Q4 alone looks tradable (+21.0 bp a day, t 3.2, for the combination), but it is the strongest quarter of the year.** Under the estimated cost model (spread plus square-root impact) the capacity is zero in every 2025 cell at $2bn and up, and about $11–21M at $10bn and up, on very few days. Xiao's open-entry rule has the best gross edge but costs as much as it earns ([open entry](#open-entry-xiaos-first-chance-rule-call-by-call)).
+
+The method is in `scripts/long_only_costs.py`, with the spreads from `scripts/estimate_spreads.py`, the open-entry test in `scripts/open_entry_costs.py` and the holding-rule tests in `scripts/holding_rules.py`.
+
+### How to run it
+
+```bash
+python scripts/estimate_spreads.py <spreads.parquet> --raw <trrqq csv> <omakcq csv>          # once; the first file wins on shared days
+python scripts/long_only_costs.py <panel> <raw folder> <out> --pipeline <pipeline parquet> \
+    --llm <llm_scores.parquet> --llm-qwen <llm parquet> --spreads <spreads.parquet>
+python scripts/long_only_costs.py ... --impact-k 0.5      # and 2; and --spread ar for Abdi-Ranaldo
+python scripts/open_entry_costs.py <panel> <raw folder> <out> --pipeline ... --spreads ... --raw-csv <trrqq csv> <omakcq csv>
+python scripts/holding_rules.py buffer|smooth <panel> <raw folder> <out csv> --pipeline ... --spreads ...
+```
+
+The inputs are the ones of `factor_backtest.py`, plus the spreads. The panel and the two raw Compustat daily exports (the only files with daily high, low and open) are licensed WRDS data, so they stay outside the repo; the scripts refuse paths inside it. Austin's full-2025 panel and Gemini scores, and Sean's Qwen scores, are the inputs of the full-year run; Hazel's Q4 panel is the input of the Q4 run.
+
+### The trade
+
+| Decision | What we do | Why |
+|---|---|---|
+| Portfolio | **Long the top fifth** of the signal, capped value weights (NYSE 80th percentile), at least 30 names a day, held over event days 1–5, 1–20, or for the month after formation. The long-short is written alongside | The engine of factor_backtest.py, so the gross numbers match it. A fund long-only is the case NTAM asked about |
+| Universes | All protocol stocks, or only a market cap of at least **$2bn** or **$10bn** the day before the event, sorted into fifths inside that universe | Small stocks carry the gross edge and the cost |
+| Benchmarks | **Every announcer** in the same universe over the same window (no selection); also VTI and the capped value-weighted index of the universe | The announcer benchmark isolates what the sort adds. Costs are charged to the book only: the benchmarks are gross |
+| Trades | Every change of weight between two days: entrants bought, exits sold, the rest trimmed so the leg stays fully invested. Moving into the benchmark is free | Turnover is the source of the cost |
+| Fixed costs | **5 / 10 / 25 bp a side** for ≥ $10bn / $2–10bn / < $2bn | A flat assumption NTAM can replace |
+| Estimated costs | Per stock and trade: **half the bid-ask spread + k × daily volatility × √(traded dollars ÷ average dollar volume)**, k = 1 | The square-root impact law: the cost per dollar rises with the fund size. Spread, volatility (last 21 days) and volume (`adv_lag1`) are all known before the trade |
+| Spreads | **Corwin-Schultz** from Compustat daily high and low (Abdi-Ranaldo as a check), as a point-in-time estimate from the previous 21 two-day windows (at least 10); filled with the day's median in the same size band when missing, and carried forward at most 10 days | No quote data in the files. The share filled is reported by the script |
+| Capacity | The fund size at which the net active return is zero: (gross − S) ÷ I, squared, where cost = S + √AUM × I | Zero when the gross edge is below the spread cost |
+| Statistics | Mean daily active return in bp, Newey-West t with 5 lags, over the days the leg trades | As factor_backtest.py |
+
+**Spreads, as a check.** Median Corwin-Schultz and Abdi-Ranaldo spread on the event day of the 9,084 calls of the 2025 backtest, by size band:
+
+| Size band | Calls | Corwin-Schultz (bp) | Abdi-Ranaldo (bp) | Missing, Corwin-Schultz |
+|---|---|---|---|---|
+| < $2bn | 4,112 | 34.1 | 82.2 | 0.0% |
+| $2–10bn | 2,663 | 18.9 | 54.7 | 0.0% |
+| ≥ $10bn | 2,309 | 13.9 | 43.6 | 0.0% |
+
+The bands are in the expected order, but both estimators run high for large caps, where quoted spreads are a few bp: Corwin-Schultz is biased up on event days, and Abdi-Ranaldo is wider still. The script's own summary table covers every security in the raw files, including stocks outside the protocol universe, so the table above uses the backtest's calls only.
+
+### Results: full 2025
+
+Long-only top fifth minus every announcer, net of **fixed** costs, bp a day (t-statistic):
+
+| Signal | Hold | All stocks | ≥ $2bn | ≥ $10bn |
+|---|---|---|---|---|
+| SUE | days 1–5 | −6.7 (−1.1) | +1.1 (0.2) | +9.1 (0.9) |
+| SUE | days 1–20 | +5.5 (1.5) | +1.0 (0.4) | +2.7 (1.1) |
+| SUE | month | +0.2 (0.0) | +7.0 (3.5) | +3.6 (1.6) |
+| LLM (Gemini) | days 1–5 | +0.7 (0.1) | −2.7 (−0.5) | +7.4 (2.5) |
+| LLM (Gemini) | days 1–20 | +0.1 (0.0) | −1.9 (−0.6) | +2.2 (0.6) |
+| LLM (Gemini) | month | +0.9 (0.3) | +0.1 (0.0) | −1.5 (−0.4) |
+| LLM (Qwen) | days 1–5 | −7.6 (−1.5) | −1.3 (−0.3) | +3.2 (1.0) |
+| LLM (Qwen) | days 1–20 | −1.1 (−0.4) | −1.3 (−0.5) | +0.7 (0.2) |
+| LLM (Qwen) | month | +1.6 (0.5) | −0.9 (−0.4) | −0.5 (−0.2) |
+| LLM beyond SUE | days 1–5 | +1.1 (0.2) | −1.4 (−0.3) | +9.6 (4.1) |
+| LLM beyond SUE | days 1–20 | +0.3 (0.1) | −1.8 (−0.6) | +2.0 (0.5) |
+| LLM beyond SUE | month | +0.3 (0.1) | −0.9 (−0.3) | −0.9 (−0.3) |
+| Combo (LLM + SUE) | days 1–5 | −7.2 (−1.1) | −4.3 (−0.8) | +7.8 (1.5) |
+| Combo (LLM + SUE) | days 1–20 | −0.6 (−0.2) | −0.7 (−0.2) | +2.0 (0.7) |
+| Combo (LLM + SUE) | month | +1.5 (0.5) | +0.8 (0.4) | −1.2 (−0.5) |
+
+The leg trades only on days with at least 30 names. For days 1–5 that is 98 days of 2025 in all stocks, 72 at $2bn and up and 21 at $10bn and up (SUE), so the ≥ $10bn cells rest on very few days. The significant cell is **+7.0 (3.5)**: the surprise held a month at $2bn and up.
+
+**Q4 2025**, days 1–5 and the month, same measure:
+
+| Signal | Hold | All stocks | ≥ $2bn | ≥ $10bn |
+|---|---|---|---|---|
+| SUE | days 1–5 | +19.6 (2.5) | +12.8 (1.7) | n/a |
+| SUE | month | −10.1 (−1.0) | +10.8 (3.6) | +11.8 (3.4) |
+| LLM (Gemini) | days 1–5 | +13.4 (2.2) | +8.0 (1.3) | n/a |
+| LLM (Gemini) | month | −0.5 (−0.1) | −0.3 (−0.1) | +1.0 (0.2) |
+| LLM (Qwen) | days 1–5 | −0.7 (−0.1) | n/a | n/a |
+| LLM (Qwen) | month | +0.5 (0.1) | +1.4 (0.3) | +2.3 (0.4) |
+| LLM beyond SUE | days 1–5 | +15.4 (2.2) | +6.5 (1.1) | n/a |
+| LLM beyond SUE | month | −5.9 (−1.4) | −0.1 (−0.0) | +2.3 (0.5) |
+| Combo (LLM + SUE) | days 1–5 | +21.0 (3.2) | +19.6 (5.4) | n/a |
+| Combo (LLM + SUE) | month | −2.2 (−0.4) | +3.8 (1.4) | +5.1 (1.3) |
+
+n/a: fewer than 15 days with 30 names, so no t-statistic.
+
+### Costs, turnover and capacity
+
+Days 1–5, long-only top fifth vs announcers. Cost is per side and includes impact at $10M; capacity is the fund size in $M at which the net active return reaches zero:
+
+| | | All stocks | ≥ $2bn | ≥ $10bn |
+|---|---|---|---|---|
+| 2025 | SUE: cost bp, net bp, capacity $M | 36 / −20.7 / 0 | 22 / −6.5 / 0 | 18 / +1.9 / 21 |
+| 2025 | LLM (Gemini): cost bp, net bp, capacity $M | 20 / −6.5 / 0 | 18 / −8.9 / 0 | 18 / +0.1 / 11 |
+| 2025 | LLM (Qwen): cost bp, net bp, capacity $M | 18 / −14.1 / 0 | 18 / −7.3 / 0 | 16 / −2.6 / 0 |
+| 2025 | LLM beyond SUE: cost bp, net bp, capacity $M | 20 / −6.2 / 0 | 18 / −7.7 / 0 | 19 / +1.6 / 20 |
+| 2025 | Combo (LLM + SUE): cost bp, net bp, capacity $M | 28 / −18.4 / 0 | 19 / −10.9 / 0 | 18 / +1.2 / 18 |
+| Q4 | SUE: cost bp, net bp, capacity $M | 34 / +6.3 / 22 | 19 / +6.3 / 51 | 17 / n/a / 932 |
+| Q4 | LLM (Gemini): cost bp, net bp, capacity $M | 21 / +5.6 / 38 | 17 / +2.2 / 28 | 19 / n/a / 284 |
+| Q4 | LLM (Qwen): cost bp, net bp, capacity $M | 17 / −6.7 / 0 | 17 / n/a / 0 | 17 / n/a / 0 |
+| Q4 | LLM beyond SUE: cost bp, net bp, capacity $M | 21 / +7.4 / 48 | 18 / +0.5 / 13 | 19 / n/a / 9 |
+| Q4 | Combo (LLM + SUE): cost bp, net bp, capacity $M | 33 / +5.7 / 19 | 18 / +13.6 / 213 | 19 / n/a / 514 |
+
+The book turns over **0.28** of itself a day in all stocks (0.25 at $2bn and up). The estimated cost per side is 36 bp for the surprise in all stocks and about 19 bp at $2bn and up at $10M, against 5 to 25 bp in the fixed model.
+
+**Sensitivity of the capacity** (days 1–5, $M; zero where the gross edge does not cover the spread):
+
+| Sample | Universe | Signal | Base (k = 1, Corwin-Schultz) | k = 0.5 | k = 2 | Abdi-Ranaldo |
+|---|---|---|---|---|---|---|
+| 2025 | ≥ $2bn | SUE | 0 | 0 | 0 | 0 |
+| 2025 | ≥ $2bn | LLM (Gemini) | 0 | 0 | 0 | 0 |
+| 2025 | ≥ $2bn | LLM (Qwen) | 0 | 0 | 0 | 0 |
+| 2025 | ≥ $2bn | LLM beyond SUE | 0 | 0 | 0 | 0 |
+| 2025 | ≥ $2bn | Combo (LLM + SUE) | 0 | 0 | 0 | 0 |
+| 2025 | ≥ $10bn | SUE | 21 | 84 | 5 | 0 |
+| 2025 | ≥ $10bn | LLM (Gemini) | 11 | 42 | 3 | 0 |
+| 2025 | ≥ $10bn | LLM (Qwen) | 0 | 2 | 0 | 0 |
+| 2025 | ≥ $10bn | LLM beyond SUE | 20 | 78 | 5 | 0 |
+| 2025 | ≥ $10bn | Combo (LLM + SUE) | 18 | 73 | 5 | 0 |
+| Q4 | ≥ $2bn | SUE | 51 | 203 | 13 | 1 |
+| Q4 | ≥ $2bn | LLM (Gemini) | 28 | 113 | 7 | 0 |
+| Q4 | ≥ $2bn | LLM (Qwen) | 0 | 0 | 0 | 0 |
+| Q4 | ≥ $2bn | LLM beyond SUE | 13 | 53 | 3 | 0 |
+| Q4 | ≥ $2bn | Combo (LLM + SUE) | 213 | 851 | 53 | 42 |
+
+Capacity falls roughly with 1/k², as the formula says. Abdi-Ranaldo, which gives wider spreads here, takes it to zero in most cells.
+
+### Open entry: Xiao's first-chance rule, call by call
+
+[`docs/factor_backtest/full_year_results.md`](docs/factor_backtest/full_year_results.md) finds that the LLM score pays in the first session after the transcript is out, and recommends buying at the open when the transcript existed by 9:00 New York time, else at the close. That is a one-session round trip, so it is priced call by call (`scripts/open_entry_costs.py`): for each call in the top fifth, the session-1 return minus the mean session-1 return of all calls in the same sample, minus the round-trip cost. Equal-weighted, 1%/99% winsorized, t clustered by event date. The rule applies to the 38% of calls whose transcript is out by 9:00 (the same share as in Xiao's table).
+
+Full 2025, % per call, gross edge and net of costs (t):
+
+| Universe | Signal | Open: gross | Open: fixed net | Open: estimated net, $100K | Close: gross | Close: fixed net | Close: estimated net, $100K |
+|---|---|---|---|---|---|---|---|
+| All stocks | SUE | +0.17 | −0.25 (−1.0) | −2.11 (−6.4) | +0.11 | −0.26 (−2.4) | −1.38 (−8.7) |
+| All stocks | LLM (Gemini) | +0.68 | +0.38 (1.8) | −0.52 (−2.2) | +0.23 | −0.04 (−0.4) | −0.58 (−5.0) |
+| All stocks | Combo (LLM + SUE) | +0.91 | +0.56 (3.0) | −0.66 (−3.0) | +0.30 | −0.01 (−0.1) | −0.80 (−5.9) |
+| ≥ $2bn | SUE | +0.40 | +0.23 (0.6) | −0.13 (−0.3) | +0.39 | +0.22 (1.7) | −0.11 (−0.8) |
+| ≥ $2bn | LLM (Gemini) | +0.12 | −0.03 (−0.1) | −0.33 (−1.4) | +0.12 | −0.03 (−0.3) | −0.28 (−3.0) |
+| ≥ $2bn | Combo (LLM + SUE) | +0.41 | +0.25 (1.1) | −0.07 (−0.3) | +0.32 | +0.16 (1.8) | −0.13 (−1.3) |
+
+"Open" is the calls entered at the day-0 open (transcript by 9:00), "close" the calls entered at the day-0 close.
+
+- **Open entry has the better gross edge:** +0.68% a call for Gemini against +0.23% when entered at the close, in line with Xiao's finding.
+- **Against the surprise alone, the LLM adds edge in all stocks, not at $2bn and up.** In all stocks at the open the gross edge is +0.17% for the surprise, +0.68% for Gemini and +0.91% for the combination. At $2bn and up the combination (+0.41%) is no better than the surprise (+0.40%) and Gemini alone is lower (+0.12%). The estimated-cost net is better for Gemini than for the surprise in all stocks, but that is a cheaper set of stocks, not a stronger signal.
+- **It is about break-even at the fixed costs and negative at the estimated ones.** At the open in all stocks the net is +0.38 (1.8) for Gemini and +0.56 (3.0) for the combination at the fixed costs. At $100K a name the estimated cost is 1.19% a call, and the net is −0.52 (−2.2).
+- **Not a daily portfolio.** Outside earnings peaks a session day has a few top-fifth calls, so the 30-name daily book is live on a few dozen days; the per-call average is the more reliable measure.
+
+### Holding rules: buffer and smoothing
+
+Turnover is where the cost comes from, so two rules that trade less were tried on the same book (`scripts/holding_rules.py`), each against the announcers held the same way. The rules are ours, not a published implementation. A **buffer**: every call held to day 10 (B), or only the top tenth held to day 10 and the rest of the top fifth to day 5 (C). **Smoothing**: instead of selling on day 5, fade each position out over days 1–20 with a half-life of 3, 5 or 10 days. Fixed costs, bp a day (t), and the number of days with 30 names:
+
+Buffer (A days 1–5, B days 1–10, C tiered):
+
+| Sample | Universe | Signal | A | B | C |
+|---|---|---|---|---|---|
+| 2025 | All stocks | SUE | −8.6 (−1.2), 98d | −3.9 (−0.6), 125d | −6.0 (−0.9), 118d |
+| 2025 | All stocks | LLM (Gemini) | −2.4 (−0.3), 92d | −4.7 (−1.2), 141d | −3.6 (−0.7), 122d |
+| 2025 | All stocks | Combo | −7.7 (−1.2), 97d | −4.5 (−1.3), 142d | −4.8 (−1.0), 119d |
+| 2025 | ≥ $2bn | SUE | −1.1 (−0.2), 72d | +1.7 (0.4), 94d | −0.8 (−0.2), 87d |
+| 2025 | ≥ $2bn | LLM (Gemini) | −4.5 (−0.8), 76d | −3.0 (−0.7), 104d | −0.2 (−0.0), 95d |
+| 2025 | ≥ $2bn | Combo | −6.7 (−1.1), 74d | −1.8 (−0.4), 99d | −3.6 (−0.7), 93d |
+| Q4 | All stocks | SUE | +17.5 (2.9), 21d | +17.3 (1.7), 27d | +20.7 (2.8), 26d |
+| Q4 | All stocks | LLM (Gemini) | +10.2 (1.2), 19d | +2.3 (0.5), 24d | −5.3 (−0.7), 22d |
+| Q4 | All stocks | Combo | +18.9 (2.4), 21d | +15.7 (3.1), 26d | +11.3 (1.7), 26d |
+| Q4 | ≥ $2bn | SUE | +7.9 (1.0), 16d | +8.9 (2.1), 21d | +9.8 (2.2), 20d |
+| Q4 | ≥ $2bn | LLM (Gemini) | +0.9 (0.1), 16d | +3.1 (0.7), 22d | +7.2 (1.3), 20d |
+| Q4 | ≥ $2bn | Combo | +12.7 (2.1), 15d | +11.4 (3.4), 20d | +6.7 (0.8), 20d |
+
+Smoothing (A days 1–5; S3, S5, S10 half-lives):
+
+| Sample | Universe | Signal | A | S3 | S5 | S10 |
+|---|---|---|---|---|---|---|
+| 2025 | All stocks | SUE | −6.7 (−1.1), 98d | +5.9 (0.9), 198d | +6.0 (1.2), 198d | +5.8 (1.5), 198d |
+| 2025 | All stocks | LLM (Gemini) | +0.7 (0.1), 92d | +1.5 (0.3), 207d | +1.2 (0.3), 207d | +0.8 (0.2), 207d |
+| 2025 | All stocks | Combo | −7.2 (−1.1), 97d | +4.3 (0.7), 208d | +2.7 (0.5), 208d | +1.1 (0.3), 208d |
+| 2025 | ≥ $2bn | SUE | +1.1 (0.2), 72d | −2.3 (−0.6), 135d | +0.0 (0.0), 135d | +0.9 (0.3), 135d |
+| 2025 | ≥ $2bn | LLM (Gemini) | −2.7 (−0.5), 76d | −1.4 (−0.3), 171d | −1.3 (−0.3), 171d | −1.5 (−0.4), 171d |
+| 2025 | ≥ $2bn | Combo | −4.3 (−0.8), 74d | −2.8 (−0.6), 153d | −1.6 (−0.4), 153d | −1.0 (−0.3), 153d |
+| Q4 | All stocks | SUE | +19.6 (2.5), 21d | +35.7 (2.0), 50d | +29.3 (2.3), 50d | +21.5 (2.3), 50d |
+| Q4 | All stocks | LLM (Gemini) | +13.4 (2.2), 19d | +8.1 (0.9), 45d | +5.0 (0.8), 45d | +2.1 (0.4), 45d |
+| Q4 | All stocks | Combo | +21.0 (3.2), 21d | +30.6 (2.3), 49d | +20.5 (2.2), 49d | +13.5 (1.9), 49d |
+| Q4 | ≥ $2bn | SUE | +12.8 (1.7), 16d | +8.2 (1.2), 31d | +6.6 (1.3), 31d | +4.4 (0.8), 31d |
+| Q4 | ≥ $2bn | LLM (Gemini) | +8.0 (1.3), 16d | +11.0 (2.3), 32d | +7.8 (2.0), 32d | +5.4 (1.6), 32d |
+| Q4 | ≥ $2bn | Combo | +19.6 (5.4), 15d | +22.2 (3.5), 31d | +16.0 (3.4), 31d | +11.4 (3.2), 31d |
+
+- **Both rules cut turnover but not the cost per trade.** For the combination in all stocks the one-way turnover falls from 0.28 a day to 0.19 (B) and 0.13 (S5, smoothing); the cost per side moves from 9.1 bp to 8.1 bp (B) and 7.6 bp (S5). The trades are smaller, but in the same stocks.
+- **The buffer is not worth it.** In the full year B improves most cells by a few bp, and none is significant. In Q4 it is mixed: it helps nothing for Gemini in all stocks, where the net falls. The tiered version (C) is no better than simply holding longer (B). In the buffer table every column is measured against the announcers held days 1–10, so its A column differs from the smoothing table's.
+- **Smoothing helps in the full year in all stocks, not at $2bn and up.** The full-year net for all stocks turns from negative to slightly positive for the surprise and the combination, with no cell significant at 5%, and no cell at $2bn and up is positive and significant. In Q4 it helps the surprise and hurts Gemini in all stocks.
+- **Part of the apparent gain is a larger sample, not a better rule.** The baseline has 30 names on about 95 days of 2025; a faded book holds more names and has about 200 (the day counts in the table). A check by days since the call, run outside these scripts, suggests that in the full year the surprise's top fifth keeps beating the announcers after day 5, while in Q4 the edge is concentrated in days 1–5; that would explain why smoothing helps in one sample and not the other, but it is not a tested result.
+
+### Known limitations
+
+- **Gross edge is thin and period-dependent.** Q4 2025 is the strongest quarter of 2025 in the gross long-short (checked outside these scripts), so the Q4 net results are the optimistic case. We tried many cells (three signals, three holds, three universes, two cost models, two holding rules), so single t-statistics should be discounted.
+- **The cost model is an assumption.** Half-spread plus square-root impact with k = 1 is a common but unvalidated choice; k = 0.5 or 2, or the Abdi-Ranaldo spread, move the capacity by an order of magnitude (table above). We have no trade data or quotes to calibrate it.
+- **Spreads are estimates from daily high and low.** Corwin-Schultz is noisy and biased on days with news, which includes earnings days; Abdi-Ranaldo gives wider spreads here. Spreads at ≥ $10bn are the least reliable.
+- **No short side.** The long-short rows are in the output but have no borrow fee (`--borrow-bp` is 0).
+- **Delistings:** the Shumway delisting return is skipped here, because the `comp_deletions` files are not in the folder.
+- **Open entry assumes the fill at the open price**, with no auction impact beyond the model, and uses the 9:00 rule of `open_entry.py` (the transcript has to exist half an hour before the open).
+- **Event counts.** The Q4 run has 2,262 calls, the same as Xiao's rebuild of Q4. The 2025 run has 9,084 against his 9,103; the 19 calls are not yet explained.
+- **Not a `doit` task.** The scripts run on files outside the repo.
+
+### What it means for the LLM signal
+
+- **The edge is real gross, small net.** The LLM adds gross edge over the surprise in all stocks, mostly when entered at the open, but not at $2bn and up, which is where the money can be invested.
+- **Capacity is small.** At $2bn and up it is zero in every 2025 cell. At $10bn and up it is 0 to 21 $M for 5 of 5 signals, and those cells rest on only 21 days (the surprise).
+- **Questions for NTAM:** which long-only benchmark do they want the book measured against (the announcers, the universe index or VTI), and do they have a cost model or assumptions they want used in place of ours?
