@@ -8,8 +8,9 @@ stand-ins where CRSP (which ends on 2025-12-31 on WRDS) can't cover the Q4 2025 
     universe      US common stocks (CRSP shrcd 10/11 -> Compustat tpci "0" and fic "USA"), primary issue, on
                   NYSE, AMEX or Nasdaq (exchcd 1/2/3 -> Compustat exchg 11/12/14)
     breakpoints   NYSE stocks only, so microcaps don't drive the sorts, from announcements made so far
-    weights       market cap capped at the NYSE 80th percentile (headline; Jensen, Kelly and Pedersen 2023), with
-                  plain value weights and equal weights as checks; a leg trades only with >= 30 names (--min-names)
+    weights       market cap capped at the NYSE 80th percentile (headline; Jensen, Kelly and Pedersen 2023; --cap-pct
+                  moves it), with plain value weights and equal weights as checks; a leg trades only with >= 30 names
+                  (--min-names)
     timing        calls are used only if the transcript existed by the day-0 close, the entry (--all-calls: keep all)
     delistings    Shumway: a stock that stops trading for a performance reason gets -30% (NYSE/AMEX) or -55%
                   (Nasdaq) on its first missing day
@@ -28,8 +29,9 @@ Two steps, from the repo root (the data are licensed, so the data folders stay o
         --llm data/processed/llm_scores.parquet --llm-qwen data/processed/llm_merged_20251001_20251231_us.parquet
 
 `pull` downloads the Fama-French daily factors (public, Ken French's library) and, from WRDS (Duo approval),
-Compustat daily prices from 2024-10 to 2025-11 for 12-1 momentum plus each security's deletion date and reason
-for the delisting adjustment. `run` writes factor_summary.csv (every portfolio test), per_event_spreads.csv,
+Compustat daily prices for 12-1 momentum (by default 2023-12 to 2025-11, enough for events from Dec 2024 to Dec 2025)
+plus each security's deletion date and reason for the delisting adjustment. Pull every month into one folder in one
+go: momentum compares month-ends across files, so they must share one download's split factors (`run` warns if not). `run` writes factor_summary.csv (every portfolio test), per_event_spreads.csv,
 per_event_by_week.csv, fama_macbeth.csv, factor_daily_returns.csv, run_info.json and the charts.
 """
 import argparse
@@ -126,6 +128,9 @@ def pull(args):
 EXCHANGES = {'11': 'NYSE', '12': 'AMEX', '14': 'Nasdaq'}
 PERF_DELIST = {'02', '03'}  # Compustat deletion reasons treated as performance-related: bankruptcy, liquidation
 SHUMWAY = {'11': -0.30, '12': -0.30, '14': -0.55}
+# per-event spreads: the three disjoint windows, plus the cumulative 4 and 12 weeks of stage gate 1
+PER_EVENT_WINDOWS = {'days 1-5': (1, 5), 'days 6-20': (6, 20), 'days 21-60': (21, 60), 'days 1-20': (1, 20),
+                     'days 1-60': (1, 60)}
 WINDOWS = {'days 1-5': (1, 5), 'days 6-20': (6, 20), 'days 21-60': (21, 60), 'days 1-20': (1, 20),
            'days 1-60': (1, 60)}
 FACTORS = ['mktrf', 'smb', 'hml', 'rmw', 'cma', 'umd']
@@ -138,7 +143,7 @@ RNG = np.random.default_rng(0)
 class Panel:
     """Daily returns and market caps of the extended Compustat panel on VTI's trading calendar."""
 
-    def __init__(self, data_dir, raw_dir, shumway=True):
+    def __init__(self, data_dir, raw_dir, shumway=True, cap_pct=80.0):
         data_dir = Path(data_dir)
         px = pd.read_parquet(data_dir / 'prices_clean.parquet',
                              columns=['gvkey', 'iid', 'datadate', 'ret', 'mcap_lag1', 'primary_pit', 'tpci', 'fic',
@@ -165,15 +170,18 @@ class Panel:
         self.universe = (a.tpci.eq('0') & a.fic.eq('USA') & a.exchg.isin(list(EXCHANGES))).fillna(False).to_numpy(bool)
         self.primary = px.loc[px.primary_pit.fillna(False).astype(bool), ['key', 'gvkey', 'datadate']]
         # capped value weights (Jensen, Kelly and Pedersen 2023): a stock's weight is its market cap, capped at the
-        # 80th percentile of NYSE universe stocks that day, so one mega-cap can't be most of a leg
+        # 80th percentile of NYSE universe stocks that day, so one mega-cap can't be most of a leg (--cap-pct moves
+        # the percentile; None means no cap)
         nyse = self.universe & (self.exchg == '11')
-        self.cap80 = np.nanpercentile(np.where(nyse[:, None], self.M, np.nan), 80, axis=0)
+        self.cap_pct = cap_pct
+        self.cap = (np.full(shape[1], np.inf) if cap_pct is None else
+                    np.nanpercentile(np.where(nyse[:, None], self.M, np.nan), cap_pct, axis=0))
         # a missing day earns the market (no trade, bad print, or after the stock stops trading)
         self.F = np.where(np.isnan(self.R), self.market[None, :], self.R)
         self.shumway = None
         self.perf = np.zeros(shape[0], bool)
         if shumway:
-            perf = performance_delisted(raw_dir, self.keys)
+            perf = performance_delisted(raw_dir, self.keys, self.cal[0].replace(day=1))
             if perf is not None:
                 hit = perf & (self.last >= 0) & (self.last < shape[1] - 1)
                 for i in np.where(hit)[0]:
@@ -182,8 +190,9 @@ class Panel:
                 self.perf = hit
 
 
-def performance_delisted(raw_dir, keys):
-    """Securities Compustat deleted for bankruptcy or liquidation (security level, else company level)."""
+def performance_delisted(raw_dir, keys, start):
+    """Securities Compustat deleted for bankruptcy or liquidation (security level, else company level), on or after
+    start (the first day of the panel's first month)."""
     f = Path(raw_dir) / 'comp_deletions.parquet'
     if not f.exists():
         return None
@@ -191,15 +200,24 @@ def performance_delisted(raw_dir, keys):
     d['key'] = pd.to_numeric(d.gvkey).astype('int64').astype(str) + '|' + d.iid.astype(str).str.strip()
     reason = d.dlrsni.where(d.dlrsni.notna(), d.dlrsn).astype('string').str.strip().str.zfill(2)
     when = pd.to_datetime(d.dldtei.where(d.dldtei.notna(), d.dldte), errors='coerce')
-    return keys.isin(d.loc[reason.isin(PERF_DELIST) & (when >= '2025-09-01'), 'key'])
+    return keys.isin(d.loc[reason.isin(PERF_DELIST) & (when >= start), 'key'])
 
 
 def momentum(raw_dir):
-    """12-1 momentum by security and formation month m: total-return index at the end of m-1 over m-12, minus 1.
-    Both ends come from the same download, so restated split factors cancel."""
+    """12-1 momentum by security and formation month m: total-return index at the end of m-1 over m-12, minus 1,
+    for every month the pulled files cover. Both ends must come from the same download, so that restated split
+    factors cancel."""
     files = sorted(Path(raw_dir).glob('comp_secd_*.parquet'))
     if not files:
         return None
+    log_f = Path(raw_dir) / 'pull_log.json'
+    if log_f.exists():
+        when = sorted(datetime.fromisoformat(v['pulled_at'])
+                      for v in json.loads(log_f.read_text()).get('comp_secd', {}).values())
+        if when and (when[-1] - when[0]).total_seconds() > 3600:
+            print(f'WARNING: the comp.secd months in {raw_dir} were pulled from {when[0]:%Y-%m-%d} to '
+                  f'{when[-1]:%Y-%m-%d}, in separate pulls; a split between pulls distorts 12-1 momentum. '
+                  'Pull every month into a fresh folder in one go.', flush=True)
     parts = []
     for f in files:
         df = pd.read_parquet(f)
@@ -212,8 +230,9 @@ def momentum(raw_dir):
         df = df.sort_values('datadate').groupby('key').tail(1)
         parts.append(df.assign(month=df.datadate.dt.to_period('M'))[['key', 'month', 'tri']])
     tri = pd.concat(parts).set_index(['key', 'month']).tri.unstack('month')
-    out = {m: tri[m - 1] / tri[m - 12] - 1 for m in pd.period_range('2025-10', '2025-12', freq='M')
-           if (m - 1) in tri.columns and (m - 12) in tri.columns}
+    have = tri.columns
+    out = {m: tri[m - 1] / tri[m - 12] - 1 for m in pd.period_range(have.min() + 12, have.max() + 1, freq='M')
+           if (m - 1) in have and (m - 12) in have}
     return pd.DataFrame(out) if out else None
 
 
@@ -250,6 +269,8 @@ def load_events(panel, data_dir, pipeline, llm, llm_qwen, mom, by_close=True):
         if llm:
             s = pd.read_parquet(llm)
             own = s[s.summary_model.eq(s.model)]  # scored its own summaries: the best run in Austin's notebook
+            # a call scored more than once (failed attempts leave a missing prediction): keep its last real score
+            own = own[own.prediction.notna()].drop_duplicates('keydevid', keep='last')
             d = d.merge(own[['keydevid', 'prediction']].rename(columns={'prediction': 'llm_gemini'}),
                         on='keydevid', how='left')
         if llm_qwen:
@@ -373,7 +394,7 @@ def leg(panel, positions, weight):
         if a > b:
             continue
         m = panel.M[i, a]
-        w0 = 1.0 if weight == 'EW' else (min(m, panel.cap80[a]) if weight == 'VWcap' else m)
+        w0 = 1.0 if weight == 'EW' else (min(m, panel.cap[a]) if weight == 'VWcap' else m)
         if not np.isfinite(w0) or w0 <= 0:
             continue
         r = panel.F[i, a:b + 1]
@@ -508,6 +529,32 @@ def per_event_by_week(d, signal, panel, a, b, min_side=10):
     return out
 
 
+def per_event_by_quarter(d, signal, panel, a, b, min_side=30):
+    """The per-event spread of the same positions (formed on the whole sample) within each calendar quarter of the
+    event dates, t clustered by event date, to see whether one quarter drives the pooled result."""
+    import statsmodels.api as sm
+    (longs, shorts), = event_books(d, signal, panel, a, b)[0]
+    T = len(panel.cal)
+    quarter_of = dict(zip(d.pos0, d.event_date.dt.to_period('Q')))
+    rows = [(side, (panel.F[i, x:min(y, T - 1) + 1] - panel.market[x:min(y, T - 1) + 1]).sum(), x - a)
+            for side, pos in ((1.0, longs), (0.0, shorts)) for i, x, y in pos if x <= min(y, T - 1)]
+    if not rows:
+        return []
+    t = pd.DataFrame(rows, columns=['side', 'car', 'day'])
+    t['car'] = t.car.clip(*t.car.quantile([0.01, 0.99]))  # winsorized over all events, as in per_event
+    t['quarter'] = t.day.map(quarter_of)
+    out = []
+    for q, g in t.groupby('quarter'):
+        if g.side.sum() < min_side or (1 - g.side).sum() < min_side:
+            continue
+        fit = sm.OLS(g.car.to_numpy(), sm.add_constant(g.side.to_numpy())).fit(
+            cov_type='cluster', cov_kwds={'groups': g.day.to_numpy()})
+        out.append({'quarter': str(q), 'spread_pct': 100 * fit.params[1], 't_clustered': float(fit.tvalues[1]),
+                    'n_long': int(g.side.sum()), 'n_short': int((1 - g.side).sum()),
+                    'event_dates': int(g.day.nunique())})
+    return out
+
+
 SIGNALS = {'I/B/E/S events': {'SUE': 'sue'},
            'pipeline calls': {'SUE': 'sue', 'LLM (Gemini)': 'llm_gemini', 'LLM (Qwen)': 'llm_qwen',
                               'LLM beyond SUE': 'llm_resid'}}
@@ -518,7 +565,7 @@ def run(args):
     MIN_NAMES = args.min_names
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    panel = Panel(args.data_dir, args.raw_dir, shumway=not args.no_shumway)
+    panel = Panel(args.data_dir, args.raw_dir, shumway=not args.no_shumway, cap_pct=args.cap_pct)
     ff = pd.read_csv(Path(args.raw_dir) / 'ff_daily.csv', index_col=0, parse_dates=True)
     ff.index = ff.index.astype('datetime64[ns]')
     mom = momentum(args.raw_dir)
@@ -586,21 +633,24 @@ def run(args):
             need = ['llm_gemini', 'sue'] if sig == 'llm_resid' else [sig]
             if any(c not in d or d[c].notna().sum() < 100 for c in need):
                 continue
-            for h, (a, b) in (('days 1-5', (1, 5)), ('days 6-20', (6, 20)), ('days 21-60', (21, 60))):
+            for h, (a, b) in PER_EVENT_WINDOWS.items():
                 pe_rows.append({'sample': sample, 'signal': label, 'window': h, **per_event(d, sig, panel, a, b)})
     per_ev = pd.DataFrame(pe_rows)
     per_ev.to_csv(out / 'per_event_spreads.csv', index=False)
-    wk_rows = []
+    wk_rows, q_rows = [], []
     d = samples.get('pipeline calls')
     if d is not None:
         for label, sig in SIGNALS['pipeline calls'].items():
             need = ['llm_gemini', 'sue'] if sig == 'llm_resid' else [sig]
             if any(c not in d or d[c].notna().sum() < 100 for c in need):
                 continue
-            for h, (a, b) in (('days 1-5', (1, 5)), ('days 6-20', (6, 20)), ('days 21-60', (21, 60))):
+            for h, (a, b) in PER_EVENT_WINDOWS.items():
                 wk_rows += [{'sample': 'pipeline calls', 'signal': label, 'window': h, **r}
                             for r in per_event_by_week(d, sig, panel, a, b)]
+                q_rows += [{'sample': 'pipeline calls', 'signal': label, 'window': h, **r}
+                           for r in per_event_by_quarter(d, sig, panel, a, b)]
     pd.DataFrame(wk_rows).to_csv(out / 'per_event_by_week.csv', index=False)
+    pd.DataFrame(q_rows).to_csv(out / 'per_event_by_quarter.csv', index=False)
     pd.DataFrame(daily, index=panel.cal).to_csv(out / 'factor_daily_returns.csv', index_label='date')
 
     fm_rows = []
@@ -628,7 +678,8 @@ def run(args):
         i, p0 = d.i.to_numpy(), d.pos0.to_numpy()
         gone = panel.last[i] + 1
         touched[name] = int((panel.perf[i] & (gone >= p0 + 1) & (gone <= p0 + 60)).sum())
-    meta = {'min_names_per_leg': MIN_NAMES, 'calls_transcript_by_day0_close_only': not args.all_calls,
+    meta = {'min_names_per_leg': MIN_NAMES, 'cap_pct': panel.cap_pct,
+            'calls_transcript_by_day0_close_only': not args.all_calls,
             'universe_securities': int(panel.universe.sum()),
             'momentum': mom is not None,
             'shumway_securities': panel.shumway, 'shumway_events_hit_within_60_days': touched,
@@ -999,7 +1050,7 @@ def smoothed_book(d, scores, expiry, panel, half_life, weight):
     fac = np.where((age >= 1) & (age <= ex[:, None]), 0.5 ** ((age - 1) / half_life), 0.0)
     w = sc[:, None] * fac
     if weight == 'signal x capped cap':
-        cap = np.minimum(panel.M[i], panel.cap80[None, :])
+        cap = np.minimum(panel.M[i], panel.cap[None, :])
         w = w * np.where(np.isfinite(cap) & (cap > 0), cap, 0.0)
     r = panel.F[i]
     wl, ws = np.where(w > 0, w, 0.0), np.where(w < 0, -w, 0.0)
@@ -1026,7 +1077,7 @@ def decay(args):
     MIN_NAMES = args.min_names
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    panel = Panel(args.data_dir, args.raw_dir, shumway=not args.no_shumway)
+    panel = Panel(args.data_dir, args.raw_dir, shumway=not args.no_shumway, cap_pct=args.cap_pct)
     ff = pd.read_csv(Path(args.raw_dir) / 'ff_daily.csv', index_col=0, parse_dates=True)
     ff.index = ff.index.astype('datetime64[ns]')
     samples = load_events(panel, args.data_dir, args.pipeline, args.llm, args.llm_qwen, momentum(args.raw_dir),
@@ -1102,6 +1153,7 @@ def decay(args):
     pd.DataFrame(sm_daily, index=panel.cal).to_csv(out / 'smoothed_daily_returns.csv', index_label='date')
     meta = {'ic_days': IC_DAYS, 'fit_days': FIT_DAYS, 'bootstrap_draws': args.boot, 'half_lives': HALF_LIVES,
             'expiry_fallback_days': EXPIRY_FALLBACK, 'live_weight': LIVE_WEIGHT, 'min_names_per_leg': MIN_NAMES,
+            'cap_pct': panel.cap_pct,
             'panel_last_day': str(panel.cal[-1].date()), 'calls_transcript_by_day0_close_only': not args.all_calls,
             'events': {k: int(len(v)) for k, v in samples.items()}, 'expiry': exp_info}
     (out / 'decay_info.json').write_text(json.dumps(meta, indent=2, default=str))
@@ -1265,12 +1317,22 @@ def decay_charts(out, ic, fits, paths, sm_daily, panel, quint=None, expiry=None)
 
 
 def main():
+    def cap_pct_arg(v):
+        if v.lower() == 'none':
+            return None
+        x = float(v)
+        if not 0 < x <= 100:
+            raise argparse.ArgumentTypeError('--cap-pct must be in (0, 100] or "none"')
+        return x
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('pull', help='Fama-French factors (public) and Compustat history + deletions (WRDS)')
     p.add_argument('raw_dir')
-    p.add_argument('--start', default='2024-10')
-    p.add_argument('--end', default='2025-11')
+    p.add_argument('--start', default='2023-12',
+                   help='first month of Compustat prices: at least 12 months before the first event month, so 12-1 '
+                        'momentum covers it (default 2023-12: events from Dec 2024 on)')
+    p.add_argument('--end', default='2025-11', help='last month: the month before the last event month (default 2025-11)')
     r = sub.add_parser('run', help='build the factor portfolios and write the dashboard tables and charts')
     dc = sub.add_parser('decay', help='IC decay, half-life, the sign split and smoothed portfolios (Nov 18)')
     for q in (r, dc):
@@ -1286,6 +1348,8 @@ def main():
                             "the LLM couldn't have scored them by the entry)")
         q.add_argument('--min-names', type=int, default=30,
                        help='a leg trades only on days it holds at least this many names (default 30)')
+        q.add_argument('--cap-pct', type=cap_pct_arg, default=80.0,
+                       help='NYSE market-cap percentile for the capped weights (default 80; "none" = no cap)')
     dc.add_argument('--ibes', default=str(ROOT.parent / 'data' / 'raw' / 'ibes_summary_stats_raw.csv'),
                     help='I/B/E/S summary statistics, for each company\'s next announcement date')
     dc.add_argument('--boot', type=int, default=500, help='bootstrap draws for the half-life and IC bands')
