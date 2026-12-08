@@ -4,6 +4,10 @@
 to answer the questions of Nov 9 and Nov 10. Updated for the Nov 18 meeting with the decay follow-ups, in sections
 10–12. Every number below comes from the backtest output; tables state their units.*
 
+> **Update, Dec 2026: [the rerun on all 2025 calls](full_year_results.md)** (9,103 calls, four quarters). The LLM score
+> pays in the first trading session after the call (+1.13%, t 6.2), then stops. Two Q4 results below don't hold on the
+> full year: the weeks 5–12 reversal changes sign from quarter to quarter, and SUE's smoothed books lose significance.
+
 ## New on Nov 18
 
 | Question | Answer (Q4 2025) |
