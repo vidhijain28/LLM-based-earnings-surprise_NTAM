@@ -429,7 +429,7 @@ uv run python -m llm_based_earnings_surprise_ntam.signals.ff12     # self-test: 
 
 - **The pipeline's final file has no SIC column.** It is available as `sic` in the Compustat panel above, or from Compustat by `gvkey`.
 - **SIC is the value at the download date**, not on each event date. That is fine for grouping, but it is not point-in-time.
-- The SIC ranges come from a public copy of French's definition file and were checked against a second public listing only for the first nine industries. Check Health and Money against French's website before relying on them for published results.
+- The SIC ranges come from a public copy of French's definition file. They were later checked against French's own `Siccodes12.txt` for every SIC code from 0 to 9999: no differences.
 
 ### 7.4 Is the stage gate 1 spread an industry bet?
 
@@ -628,7 +628,7 @@ uv run python scripts/llm_industry_r2.py <folder with the cleaned files> out
 
 Writes `llm_industry_r2.csv`, one row per run and group, with the interval. Same folder as section 7.5.
 
-**Limits:** one quarter; SIC is the value at the download date (section 7.3); the Health and Money SIC ranges are not yet checked against French's website (section 7.3), and they are the two industries the conclusions rest on; the ten second share classes of section 7.5 are in the sample.
+**Limits:** one quarter; SIC is the value at the download date (section 7.3); the ten second share classes of section 7.5 are in the sample.
 
 ### 7.7 Announcement-window validation 
 
@@ -752,6 +752,55 @@ Writes `data/processed/sue_ts_<period>.parquet`, `data/processed/narrative_surpr
 - **Daily cross-sections mix stocks at different points of their window,** as in the factor backtest; the per-event view (CAR paths by fifth of the score) is in the factor backtest's section 3, for Q4.
 - **Compustat `fundq` is as currently reported,** so a restated EPS can differ slightly from what investors saw at the time.
 - **The panel's `events_baseline`** holds this pipeline's matched calls, not every I/B/E/S announcement as in Hazel's file; this test only uses the calls.
+
+#### Full 2025
+
+Section 7.6 is one quarter. This repeats it on every in-sample 2025 call, with Austin's full-year panel and scores (10,304 events for Qwen, 10,296 for Gemini; each on its own summaries, no transcript-timing filter, industry from the panel's SIC on the event date).
+
+**Result (all of 2025):** the pattern holds, more softly. Business equipment, health and manufacturing gain the most from the LLM (ΔR² 0.085 for Gemini in health, 0.084 in business equipment), and **financials the least (0.022, intervals 0.010 to 0.039)**, the largest industry. Financials are not zero, though, and the Q4 reading that in health nearly all the explained variation came from the LLM does not survive.
+
+| Industry | Events | Surprise R² | ΔR² Qwen, own summaries | ΔR² Gemini, own summaries |
+|---|---|---|---|---|
+| All | 10,304 | 0.071 | 0.044 [0.034, 0.055] | 0.058 [0.048, 0.069] |
+| Money | 2,254 | 0.108 | **0.015** [0.004, 0.031] | **0.022** [0.010, 0.039] |
+| BusEq | 1,921 | 0.044 | **0.055** [0.032, 0.083] | **0.084** [0.057, 0.116] |
+| Hlth | 1,403 | 0.062 | **0.077** [0.046, 0.111] | **0.085** [0.053, 0.124] |
+| Other | 1,324 | 0.064 | 0.062 [0.036, 0.097] | 0.080 [0.047, 0.120] |
+| Manuf | 848 | 0.131 | 0.067 [0.032, 0.110] | 0.083 [0.039, 0.142] |
+| Shops | 842 | 0.109 | 0.024 [0.005, 0.056] | 0.034 [0.011, 0.071] |
+| NoDur | 416 | 0.090 | 0.044 [0.010, 0.106] | 0.060 [0.017, 0.121] |
+| Enrgy | 379 | 0.092 | 0.037 [0.005, 0.090] | 0.039 [0.007, 0.097] |
+| Utils | 267 | 0.039 | 0.050 [0.004, 0.128] | 0.061 [0.010, 0.153] |
+| Chems | 251 | 0.073 | 0.030 [0.001, 0.094] | 0.030 [0.000, 0.105] |
+| Durbl | 235 | 0.085 | 0.057 [0.007, 0.164] | 0.080 [0.016, 0.193] |
+| Telcm | 164 | 0.024 | 0.000 [0.000, 0.043] | 0.006 [0.000, 0.076] |
+
+Events and surprise R² are Qwen's sample; Gemini's differs by up to eight events. Paired 99% bootstrap intervals, 1,000 resamples.
+
+ΔR² by quarter, the three industries Q4 rested on (no intervals: 330 to 570 events each):
+
+| Run | Industry | 2025 Q1 | 2025 Q2 | 2025 Q3 | 2025 Q4 |
+|---|---|---|---|---|---|
+| Qwen, own summaries | Business equipment | 0.040 | 0.027 | 0.057 | 0.112 |
+| Qwen, own summaries | Health | 0.024 | 0.103 | 0.100 | 0.079 |
+| Qwen, own summaries | Money | 0.012 | 0.015 | 0.030 | 0.005 |
+| Gemini, own summaries | Business equipment | 0.071 | 0.054 | 0.091 | 0.133 |
+| Gemini, own summaries | Health | 0.037 | 0.083 | 0.125 | 0.074 |
+| Gemini, own summaries | Money | 0.028 | 0.014 | 0.043 | 0.010 |
+
+- **Financials are the weakest large industry, and business equipment and health the strongest.** Gemini's financials interval (0.010 to 0.039) is below the lower bounds of business equipment (0.057) and health (0.053); Qwen's (0.004 to 0.031) is below health's (0.046).
+- **In every quarter and for both models, business equipment and health are above financials.** The ordering of the two high industries moves around: for Qwen business equipment is 0.027 in Q2 and 0.112 in Q4, health 0.024 in Q1.
+- **Two Q4 readings change.** Financials are small but not zero (0.015 for Qwen, 0.022 for Gemini), and in health the surprise explains 0.062 of day-0 returns over the year, not the 0.009 of Q4, so the LLM is not the only source of explained variation there.
+- **Business equipment is weaker over the year for both runs:** Qwen 0.055 against 0.106 in Q4, Gemini 0.084 against 0.132. The Q4 gain in this industry was partly the quarter.
+- **This is day 0 only, and not tradable.** It says where the LLM explains the announcement reaction better than the surprise, not where it earns after the call; the tradable test is in [`full_year_results.md`](docs/factor_backtest/full_year_results.md) and section 9.
+
+```bash
+python scripts/llm_industry_r2_2025.py <scores parquet> <gemini scores parquet> <folder with prices_clean> out
+```
+
+Writes `llm_industry_r2_2025.csv`, one row per run, industry and quarter. Inputs are Austin's full-year `prices_clean.parquet`, Sean's Qwen scores (with `r_abn`, `sue` and `gvkey`) and Austin's Gemini scores, outside the repo.
+
+**Limits:** SIC is the panel's value on the event date, not checked to be point-in-time; the industries under about 400 events have wide intervals; Gemini on Qwen's summaries is not scored for the full year, so only the two own-summary runs appear.
 
 ## 8. Look-ahead checks
 
