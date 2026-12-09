@@ -757,7 +757,7 @@ Writes `data/processed/sue_ts_<period>.parquet`, `data/processed/narrative_surpr
 
 Section 7.6 is one quarter. This repeats it on every in-sample 2025 call, with Austin's full-year panel and scores (10,304 events for Qwen, 10,296 for Gemini; each on its own summaries, no transcript-timing filter, industry from the panel's SIC on the event date).
 
-**Result (all of 2025):** the pattern holds, more softly. Business equipment, health and manufacturing gain the most from the LLM (ΔR² 0.085 for Gemini in health, 0.084 in business equipment), and **financials the least (0.022, intervals 0.010 to 0.039)**, the largest industry. Financials are not zero, though, and the Q4 reading that in health nearly all the explained variation came from the LLM does not survive.
+**Result (all of 2025):** the pattern holds, more softly. Business equipment, health and manufacturing gain the most from the LLM (ΔR² 0.085 for Gemini in health, 0.084 in business equipment), and **financials the least of the large industries (0.022, intervals 0.010 to 0.039)**, the largest industry; a few small industries are lower still (telecom 0.006 on 164 events, with a wide interval). Financials are not zero, though, and the Q4 reading that in health nearly all the explained variation came from the LLM does not survive.
 
 | Industry | Events | Surprise R² | ΔR² Qwen, own summaries | ΔR² Gemini, own summaries |
 |---|---|---|---|---|
@@ -1171,6 +1171,6 @@ Smoothing (A days 1–5; S3, S5, S10 half-lives):
 
 ### What it means for the LLM signal
 
-- **The edge is real gross, small net.** The LLM adds gross edge over the surprise in all stocks, mostly when entered at the open, but not at $2bn and up, which is where the money can be invested.
+- **The gross edge is thin, and net it is about zero.** The LLM's point estimate is above the surprise's in all stocks, mostly when entered at the open (the difference is not tested), but not at $2bn and up, which is where the money can be invested.
 - **Capacity is small.** At $2bn and up it is zero in every 2025 cell. At $10bn and up it is 0 to 21 $M for 5 of 5 signals, and those cells rest on only 21 days (the surprise).
 - **Questions for NTAM:** which long-only benchmark do they want the book measured against (the announcers, the universe index or VTI), and do they have a cost model or assumptions they want used in place of ours?
